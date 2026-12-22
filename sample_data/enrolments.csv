@@ -1,0 +1,3 @@
+id,student_id,course,centre,medium,timing,enrol_date,plan
+E1,S1,JEE2,C1,EN,AM,2026-05-16,2
+E2,S2,JEE2,C1,EN,AM,2026-05-17,4
