@@ -20,3 +20,6 @@
 18. Course-change GST deltas are derived from recomputed total tuition GST so rounding never drifts across changes.
 19. New charges (upgrade, transfer fee, downgrade penalty) go on the next instalment not yet due, or a new one due that day, so they are never born overdue.
 20. Money already paid above a downgraded fee is printed as credit due to the student.
+21. A merge exit returns every fee and GST paid except late fees, because BR-04 says "in full" (replaces the tuition-and-material part of note 15; confirm with mentor).
+22. Enrolments are processed day by day, so a clawback or second suspension affects the waiver, seat and plan of later enrolments.
+23. A 4-instalment enrolment after two suspensions is rejected with an error.

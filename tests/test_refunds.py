@@ -135,7 +135,7 @@ def test_br07_waitlisted_dropout_and_merge_exit_and_clock_preservation():
     latefee.apply_overdue(data_m, [em], START_DAY - timedelta(7))
     om = refunds.refund(data_m, em, START_DAY, material_unopened=True)
     assert om.rate == 100
-    assert om.base == Decimal("42000.00")  # 30000 tuition + 12000 material
+    assert om.base == Decimal("50000.00")  # 30000 tuition + 12000 material + 8000 exam
     assert data_m.students["S1"].waiver_forfeited_until is None
 
     # Transfer/merge does not reset original batch refund clock (A9).
@@ -150,7 +150,7 @@ def test_br07_waitlisted_dropout_and_merge_exit_and_clock_preservation():
 
     rendered = report_fees.render_refunds(data_m, [om])
     assert "merge_exit=Y" in rendered
-    assert "amount=49560.00" in rendered
+    assert "amount=59000.00" in rendered
 
 
 def test_br07_applied_status_cannot_drop():

@@ -44,7 +44,8 @@ def refund(data, enrolment, on: date, material_unopened: bool) -> RefundOrder:
     - Material fee is refunded only if ``material_unopened`` is True and within
       15 days of batch start (or before start / waitlisted).
     - Exam series, processing, transfer, downgrade penalty, and late fees are
-      non-refundable (A3).
+      non-refundable (A3), except that a merge exit
+      returns every fee paid apart from late fees (BR-04).
     - GST (18%) is refunded proportionally on the refundable base.
     - A STAR-batch student dropping out on days 0..15 after start forfeits
       scholarship waivers on any enrolment for the next 1 year (BR-08, A11).
@@ -69,7 +70,7 @@ def refund(data, enrolment, on: date, material_unopened: bool) -> RefundOrder:
     merge_exit = _is_merge_exit_eligible(ledger, enrolment, was_merge_notified, on)
     if merge_exit:
         rate = 100
-        material_eligible = material_unopened
+        material_eligible = True
     else:
         rate = refund_rate(days_from_start)
         material_eligible = material_unopened and (
@@ -80,6 +81,15 @@ def refund(data, enrolment, on: date, material_unopened: bool) -> RefundOrder:
     material_refund = material_paid if material_eligible else money("0")
     base = money(tuition_refund + material_refund)
     gst = percent_of(base, GST_RATE)
+    breakdown = ledger.breakdowns.get(enrolment.id)
+    if merge_exit and breakdown is not None:
+        # BR-04 "refund in full": every fee and its GST actually paid, not late fees.
+        parts = ("exam", "processing", "material", "tuition", "charge")
+        fee_attr = {"exam": "paid_exam_fee", "processing": "paid_processing_fee"}
+        base = money(sum(getattr(b, fee_attr.get(p, f"paid_{p}"))
+                         for b in breakdown.buckets for p in parts))
+        gst = money(sum(getattr(b, f"paid_{p}_gst")
+                        for b in breakdown.buckets for p in parts))
     amount = money(base + gst)
 
     clawback_until: date | None = None

@@ -57,17 +57,30 @@ def test_br10_unpaid_downgrade_penalty_is_billed():
     assert billed(statement) == statement.total
 
 
-def test_br08_clawback_zeroes_a_later_enrolment():
+def test_br08_clawback_applies_before_a_later_enrolment_gets_a_seat(monkeypatch):
+    seen = {}
+
+    def allocate(data, todays):
+        for e in todays:
+            seen[e.id] = e.waiver_pct
+            e.batch_id = "B1"
+            e.move_to(Status.CONFIRMED)
+
+    monkeypatch.setattr(commands.allocator, "allocate", allocate)
+    monkeypatch.setattr(commands.allocator, "check_viability", lambda data, q, on: [])
     data = load(SAMPLE)
-    later = date(2026, 6, 20)
-    data.students["S1"].waiver_forfeited_until = None
-    data.enrolments.append(Enrolment("E3", "S1", "NEET1", "C1", "EN", "AM", later, 1))
-    data.enrolments[-1].waiver_pct = 90
-    fees.build_statement(data, data.enrolments[-1])
-    data.students["S1"].waiver_forfeited_until = date(2026, 6, 16) + timedelta(365)
-    changed = commands.apply_clawback(data, data.enrolments, "S1", date(2026, 6, 16))
-    assert [e.id for e in changed] == ["E3"] and changed[0].waiver_pct == 0
-    assert fees.get_ledger(data).statements["E3"].tuition_net == money("142500")
+    data.enrolments.append(Enrolment("E3", "S1", "NEET1", "C1", "EN", "AM", date(2026, 6, 10), 1))
+    data.events[:] = [Event(date(2026, 6, 5), "DROPOUT", "E1", ("OPENED",), 2)]
+    commands.run(data)
+    assert seen["E1"] == 90 and seen["E3"] == 0
+
+
+def test_br06_two_suspensions_block_the_4_instalment_plan():
+    data = load(SAMPLE)
+    data.students["S2"].suspension_count = 2
+    text = commands.run(data)
+    assert "enrolment E2: 4-instalment plan lost" in text
+    assert data.enrolments[1].status == Status.REJECTED
 
 
 def test_br04_viability_checked_before_the_first_event(monkeypatch):

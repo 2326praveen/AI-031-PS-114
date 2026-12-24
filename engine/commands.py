@@ -24,24 +24,6 @@ def _score_report(results) -> list[str]:
     return lines
 
 
-def apply_clawback(data, enrolments, student_id: str, after) -> list:
-    """BR-08: drop the scholarship waiver on the student's enrolments dated after a
-    STAR dropout and within the forfeit year, and re-bill them."""
-    until = data.students[student_id].waiver_forfeited_until
-    changed = []
-    for e in enrolments:
-        if (until and e.student_id == student_id and e.waiver_pct
-                and after < e.enrol_date <= until):
-            e.waiver_pct = 0
-            old = fees.get_ledger(data).breakdowns.get(e.id)
-            if old:
-                fees.build_statement(data, e)
-                if old.referral_credit_applied:
-                    fees.apply_referral_credit(data, student_id, old.referral_credit_applied)
-            changed.append(e)
-    return changed
-
-
 def _apply_event(data, enrolment, event, orders) -> None:
     arg = event.args[0]
     if event.kind == "PAYMENT":
@@ -80,52 +62,57 @@ def run(data) -> str:
 
     queue = sorted(data.enrolments, key=lambda e: (e.enrol_date, e.student_id, e.id))
     out.append("== WAIVER AT ENROLMENT ==")
-    for e in queue:
-        e.waiver_pct = waiver.waiver_for_enrolment(
-            by_student.get(e.student_id, []), e.enrol_date,
-            data.students[e.student_id].waiver_forfeited_until)
-        out.append(f"{e.id} {e.student_id} {e.enrol_date} waiver={e.waiver_pct}%")
 
-    attempt(allocator.allocate, data, queue)
-
-    statements = []
-    for e in queue:
-        ok, statement = attempt(fees.build_statement, data, e)
-        if ok:
-            statements.append(statement)
-
+    statements: list = []
     orders: list = []
     errors: list[str] = []
     by_id = {e.id: e for e in queue}
     events = sorted(data.events, key=lambda ev: (ev.on, ev.line))
+
+    def enrol(day):
+        """Admit the day's enrolments, so earlier dropouts (BR-08) and suspensions
+        (BR-06) affect the waiver, the plan and the seat."""
+        todays = []
+        for e in (e for e in queue if e.enrol_date == day):
+            student = data.students[e.student_id]
+            e.waiver_pct = waiver.waiver_for_enrolment(
+                by_student.get(e.student_id, []), e.enrol_date,
+                student.waiver_forfeited_until)
+            out.append(f"{e.id} {e.student_id} {e.enrol_date} waiver={e.waiver_pct}%")
+            if fees.is_plan_allowed(student, e.plan):
+                todays.append(e)
+            else:
+                e.move_to(Status.REJECTED)
+                errors.append(f"enrolment {e.id}: 4-instalment plan lost after "
+                              f"{student.suspension_count} suspensions (BR-06)")
+        if not todays:
+            return
+        attempt(allocator.allocate, data, todays)
+        for e in todays:
+            ok, statement = attempt(fees.build_statement, data, e)
+            if ok:
+                statements.append(statement)
+
     # Walk every day, so date-triggered rules fire even when no event falls on them.
     dates = [e.enrol_date for e in queue] + [ev.on for ev in events]
-    last = max([ev.on for ev in events]
-               + [b.start_date - timedelta(days=VIABILITY_DAYS) for b in data.batches.values()],
-               default=None)
+    last = max(dates + [b.start_date - timedelta(days=VIABILITY_DAYS)
+                        for b in data.batches.values()], default=None)
     current = min(dates, default=last)
     while current and current <= last:
         attempt(allocator.check_viability, data, queue, current)
+        enrol(current)
         for ev in (ev for ev in events if ev.on == current):
             e = by_id[ev.enrolment_id]
-            if e.status in (Status.REJECTED, Status.REFUNDED):
-                errors.append(f"events.csv:{ev.line}: {ev.kind} not allowed, "
-                              f"{e.id} is {e.status.value}")
+            if e.enrol_date > current or e.status in (Status.REJECTED, Status.REFUNDED):
+                state = "not enrolled yet" if e.enrol_date > current else e.status.value
+                errors.append(f"events.csv:{ev.line}: {ev.kind} not allowed, {e.id} is {state}")
                 continue
             try:
                 attempt(_apply_event, data, e, ev, orders)
             except (ValueError, InvalidOperation) as exc:
                 errors.append(f"events.csv:{ev.line}: {exc}")
-                continue
-            if ev.kind == "DROPOUT":
-                for later in apply_clawback(data, queue, e.student_id, ev.on):
-                    out.append(f"{later.id} waiver=0% (forfeited by {e.id} dropout)")
         attempt(latefee.apply_overdue, data, queue, current)  # after payments
         current += timedelta(days=1)
-
-    # Re-billing replaces statement objects, so read the latest ones.
-    ledger = fees.get_ledger(data)
-    statements = [ledger.statements.get(s.enrolment_id, s) for s in statements]
 
     for step, args in ((report_allocation.render, (data, queue)),
                        (report_fees.render_statements, (data, statements)),
