@@ -121,7 +121,7 @@ def test_br09_br10_transfer_and_course_change_helpers():
     data = make_data()
     e_up = Enrolment("E1", "S1", "NEET1", "C1", "EN", "AM", DAY, plan=2, waiver_pct=50, batch_id="B2")
     stmt_up = fees.build_statement(data, e_up)
-    transfer_gross = fees.record_transfer_fee(data, e_up)
+    transfer_gross = fees.record_transfer_fee(data, e_up, date(2026, 5, 10))
     assert transfer_gross == Decimal("2950.00")
     # NEET1 50% waiver = 75000 + 12000 material + 8000 exam = 95000 * 1.18 = 112100
     assert stmt_up.total == Decimal("112100.00") + Decimal("2950.00")

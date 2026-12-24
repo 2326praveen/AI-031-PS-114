@@ -18,3 +18,5 @@
 16. Enrolments dropped with a Rs 0.00 refund stay DROPPED instead of transitioning to REFUNDED.
 17. Refund clock preserves the first recorded batch_id (A9), and clawback sets waiver_forfeited_until to dropout date + 365 days only for days 0..15 of a STAR batch (A11).
 18. Course-change GST deltas are derived from recomputed total tuition GST so rounding never drifts across changes.
+19. New charges (upgrade, transfer fee, downgrade penalty) go on the next instalment not yet due, or a new one due that day, so they are never born overdue.
+20. Money already paid above a downgraded fee is printed as credit due to the student.

@@ -11,6 +11,8 @@ from . import (allocator, fees, latefee, refunds, report_allocation, report_fees
                scoring, transfer, waiver)
 from .models import Status
 
+VIABILITY_DAYS = 7
+
 
 def _score_report(results) -> list[str]:
     lines = ["== SCORES =="]
@@ -20,6 +22,24 @@ def _score_report(results) -> list[str]:
                      f"percentile={r.percentile} cutoff={'PASS' if r.passed_cutoffs else 'FAIL'} "
                      f"waiver={r.waiver_pct}%")
     return lines
+
+
+def apply_clawback(data, enrolments, student_id: str, after) -> list:
+    """BR-08: drop the scholarship waiver on the student's enrolments dated after a
+    STAR dropout and within the forfeit year, and re-bill them."""
+    until = data.students[student_id].waiver_forfeited_until
+    changed = []
+    for e in enrolments:
+        if (until and e.student_id == student_id and e.waiver_pct
+                and after < e.enrol_date <= until):
+            e.waiver_pct = 0
+            old = fees.get_ledger(data).breakdowns.get(e.id)
+            if old:
+                fees.build_statement(data, e)
+                if old.referral_credit_applied:
+                    fees.apply_referral_credit(data, student_id, old.referral_credit_applied)
+            changed.append(e)
+    return changed
 
 
 def _apply_event(data, enrolment, event, orders) -> None:
@@ -78,26 +98,34 @@ def run(data) -> str:
     errors: list[str] = []
     by_id = {e.id: e for e in queue}
     events = sorted(data.events, key=lambda ev: (ev.on, ev.line))
-    days = sorted({ev.on for ev in events})
-    previous = None
-    for day in days:
-        # Walk the quiet days too, so date-triggered rules fire on the right date.
-        current = previous + timedelta(days=1) if previous else day
-        while current <= day:
-            attempt(allocator.check_viability, data, queue, current)
-            for ev in (ev for ev in events if ev.on == current):
-                e = by_id[ev.enrolment_id]
-                if e.status in (Status.REJECTED, Status.REFUNDED):
-                    errors.append(f"events.csv:{ev.line}: {ev.kind} not allowed, "
-                                  f"{e.id} is {e.status.value}")
-                    continue
-                try:
-                    attempt(_apply_event, data, e, ev, orders)
-                except (ValueError, InvalidOperation) as exc:
-                    errors.append(f"events.csv:{ev.line}: {exc}")
-            attempt(latefee.apply_overdue, data, queue, current)  # after payments
-            current += timedelta(days=1)
-        previous = day
+    # Walk every day, so date-triggered rules fire even when no event falls on them.
+    dates = [e.enrol_date for e in queue] + [ev.on for ev in events]
+    last = max([ev.on for ev in events]
+               + [b.start_date - timedelta(days=VIABILITY_DAYS) for b in data.batches.values()],
+               default=None)
+    current = min(dates, default=last)
+    while current and current <= last:
+        attempt(allocator.check_viability, data, queue, current)
+        for ev in (ev for ev in events if ev.on == current):
+            e = by_id[ev.enrolment_id]
+            if e.status in (Status.REJECTED, Status.REFUNDED):
+                errors.append(f"events.csv:{ev.line}: {ev.kind} not allowed, "
+                              f"{e.id} is {e.status.value}")
+                continue
+            try:
+                attempt(_apply_event, data, e, ev, orders)
+            except (ValueError, InvalidOperation) as exc:
+                errors.append(f"events.csv:{ev.line}: {exc}")
+                continue
+            if ev.kind == "DROPOUT":
+                for later in apply_clawback(data, queue, e.student_id, ev.on):
+                    out.append(f"{later.id} waiver=0% (forfeited by {e.id} dropout)")
+        attempt(latefee.apply_overdue, data, queue, current)  # after payments
+        current += timedelta(days=1)
+
+    # Re-billing replaces statement objects, so read the latest ones.
+    ledger = fees.get_ledger(data)
+    statements = [ledger.statements.get(s.enrolment_id, s) for s in statements]
 
     for step, args in ((report_allocation.render, (data, queue)),
                        (report_fees.render_statements, (data, statements)),

@@ -28,6 +28,8 @@ def render_statements(data, statements) -> str:
                 header += f" downgrade_penalty={bd.downgrade_penalty}"
             header += f" gst={stmt.gst} total={stmt.total} status={enr.status.value}"
             lines.append(header)
+            if bd.credit_due > 0:
+                lines.append(f"  credit_due_to_student={bd.credit_due}")
             if bd.referral_credit_applied > 0:
                 lines.append(f"  referral_credit_applied={bd.referral_credit_applied}")
         else:

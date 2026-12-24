@@ -59,6 +59,11 @@ class InstalmentBuckets:
     paid_tuition: Decimal = Decimal("0.00")
     paid_tuition_gst: Decimal = Decimal("0.00")
     referral_credit_applied: Decimal = Decimal("0.00")
+    # Charges added after billing: transfer fee and downgrade penalty (A3).
+    charge: Decimal = Decimal("0.00")
+    charge_gst: Decimal = Decimal("0.00")
+    paid_charge: Decimal = Decimal("0.00")
+    paid_charge_gst: Decimal = Decimal("0.00")
 
 
 @dataclass
@@ -85,6 +90,7 @@ class FeeBreakdown:
     transfer_gst: Decimal = Decimal("0.00")
     downgrade_penalty: Decimal = Decimal("0.00")
     downgrade_penalty_gst: Decimal = Decimal("0.00")
+    credit_due: Decimal = Decimal("0.00")  # overpaid on a downgrade
     referral_credit_applied: Decimal = Decimal("0.00")
     buckets: list[InstalmentBuckets] = field(default_factory=list)
 
@@ -219,6 +225,7 @@ def _reduce_bucket_by_credit(bucket: InstalmentBuckets, credit: Decimal) -> Deci
         ("material", "material_gst", "paid_material", "paid_material_gst"),
         ("processing_fee", "processing_gst", "paid_processing_fee", "paid_processing_gst"),
         ("exam_fee", "exam_gst", "paid_exam_fee", "paid_exam_gst"),
+        ("charge", "charge_gst", "paid_charge", "paid_charge_gst"),
     ):
         if remaining <= 0:
             break
@@ -425,7 +432,20 @@ def record_original_batch(data, enrolment, batch_id: str) -> None:
         ledger.original_batches[enrolment.id] = batch_id
 
 
-def record_transfer_fee(data, enrolment, amount: Decimal = TRANSFER_FEE) -> Decimal:
+def _open_instalment(statement, breakdown, on: date):
+    """The next instalment due on or after ``on``, or a new one due that day, so a
+    new charge is never born overdue."""
+    for inst, bucket in zip(statement.instalments, breakdown.buckets):
+        if inst.due_date >= on:
+            return inst, bucket
+    inst = Instalment(seq=len(statement.instalments) + 1, due_date=on, amount=money("0"))
+    bucket = InstalmentBuckets()
+    statement.instalments.append(inst)
+    breakdown.buckets.append(bucket)
+    return inst, bucket
+
+
+def record_transfer_fee(data, enrolment, on: date, amount: Decimal = TRANSFER_FEE) -> Decimal:
     """Record a non-refundable transfer charge plus 18% GST (BR-09, A3, A4).
 
     Returns the gross charge (fee + GST). Existing instalment due dates are untouched.
@@ -440,6 +460,10 @@ def record_transfer_fee(data, enrolment, amount: Decimal = TRANSFER_FEE) -> Deci
     gst = percent_of(fee, GST_RATE)
     bd.transfer_fee = money(bd.transfer_fee + fee)
     bd.transfer_gst = money(bd.transfer_gst + gst)
+    inst, bucket = _open_instalment(stmt, bd, on)
+    bucket.charge = money(bucket.charge + fee)
+    bucket.charge_gst = money(bucket.charge_gst + gst)
+    inst.amount = money(inst.amount + fee + gst)
     stmt.gst = money(stmt.gst + gst)
     stmt.total = money(stmt.total + fee + gst)
     return money(fee + gst)
@@ -448,8 +472,10 @@ def record_transfer_fee(data, enrolment, amount: Decimal = TRANSFER_FEE) -> Deci
 def apply_course_change(data, enrolment, new_course_code: str, on: date) -> Decimal:
     """Compute and apply the fee delta for a course upgrade or downgrade (BR-10).
 
-    - Upgrade: net tuition difference + 18% GST is billed on the last instalment
-      (existing waiver percentage and sibling discount carry over).
+    Money already paid above the new fee is recorded as ``credit_due``.
+
+    - Upgrade: net tuition difference + 18% GST is billed on the next open
+      instalment (existing waiver percentage and sibling discount carry over).
     - Downgrade: allowed only before batch start; charges 10% of the net tuition
       difference + 18% GST (non-refundable) and reduces remaining tuition.
 
@@ -475,8 +501,7 @@ def apply_course_change(data, enrolment, new_course_code: str, on: date) -> Deci
     new_tuition_gst = percent_of(new_billed, GST_RATE)
     if diff > 0:
         diff_gst = money(new_tuition_gst - bd.tuition_gst)
-        last_inst = stmt.instalments[-1]
-        last_bucket = bd.buckets[-1]
+        last_inst, last_bucket = _open_instalment(stmt, bd, on)
         last_bucket.tuition = money(last_bucket.tuition + diff)
         last_bucket.tuition_gst = money(last_bucket.tuition_gst + diff_gst)
         last_inst.amount = money(last_inst.amount + diff + diff_gst)
@@ -522,6 +547,33 @@ def apply_course_change(data, enrolment, new_course_code: str, on: date) -> Deci
             inst.amount = money(inst.amount - cut_net - cut_gst)
             rem_net = money(rem_net - cut_net)
             rem_gst = money(rem_gst - cut_gst)
+
+    # Whatever could not come off unpaid amounts was already paid: hold it as credit.
+    credit = money("0")
+    for inst, bucket in reversed(list(zip(stmt.instalments, bd.buckets))):
+        cut_net = min(rem_net, bucket.paid_tuition)
+        cut_gst = min(rem_gst, bucket.paid_tuition_gst)
+        bucket.tuition = money(bucket.tuition - cut_net)
+        bucket.paid_tuition = money(bucket.paid_tuition - cut_net)
+        bucket.tuition_gst = money(bucket.tuition_gst - cut_gst)
+        bucket.paid_tuition_gst = money(bucket.paid_tuition_gst - cut_gst)
+        inst.amount = money(inst.amount - cut_net - cut_gst)
+        inst.paid = money(inst.paid - cut_net - cut_gst)
+        rem_net = money(rem_net - cut_net)
+        rem_gst = money(rem_gst - cut_gst)
+        credit = money(credit + cut_net + cut_gst)
+
+    # The penalty comes out of that credit first; the rest is billed.
+    inst, bucket = _open_instalment(stmt, bd, on)
+    bucket.charge = money(bucket.charge + penalty)
+    bucket.charge_gst = money(bucket.charge_gst + penalty_gst)
+    inst.amount = money(inst.amount + penalty + penalty_gst)
+    used = min(credit, money(penalty + penalty_gst))
+    used_net = min(penalty, money(used * Decimal(100) / Decimal(100 + GST_RATE)))
+    bucket.paid_charge = money(bucket.paid_charge + used_net)
+    bucket.paid_charge_gst = money(bucket.paid_charge_gst + used - used_net)
+    inst.paid = money(inst.paid + used)
+    bd.credit_due = money(bd.credit_due + credit - used)
 
     bd.base_tuition = new_base
     bd.waiver_amount = new_waiver_amt

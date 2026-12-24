@@ -65,6 +65,7 @@ def _allocate_to_bucket(inst, bucket, amount: Decimal) -> Decimal:
         ("processing_fee", "paid_processing_fee", "processing_gst", "paid_processing_gst"),
         ("material", "paid_material", "material_gst", "paid_material_gst"),
         ("tuition", "paid_tuition", "tuition_gst", "paid_tuition_gst"),
+        ("charge", "paid_charge", "charge_gst", "paid_charge_gst"),
     ):
         if remaining <= 0:
             break
