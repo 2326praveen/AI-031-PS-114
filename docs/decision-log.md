@@ -28,3 +28,8 @@
 26. Viability counts CONFIRMED, SUSPENDED and MERGE_NOTIFIED seats; fewer than 20 at exactly 7 days before start triggers merge.
 27. Merge targets have the same course, centre and medium, prefer the closest start date, use earlier date on ties, and then batch ID.
 28. Enrolments with no merge target are kept in MERGE_NOTIFIED and offered a full-refund exit.
+29. A course change moves the student to a batch of the new course (same centre, medium, timing); with no seat it is rejected and nothing is billed.
+30. A merged-away batch takes no new students or transfers.
+31. Merge and transfer never put a student below 50% waiver into a STAR batch.
+32. A suspended student stays suspended through a merge or transfer.
+33. Seven days after a merge notice the student is CONFIRMED again.

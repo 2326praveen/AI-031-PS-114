@@ -119,6 +119,7 @@ def test_br10_course_change_updates_enrolment_and_fee_amount():
     enrolment.batch_id = "B1"
     enrolment.move_to(Status.CONFIRMED)
     fees.build_statement(data, enrolment)
+    data.batches["N1"] = replace(data.batches["B2"], id="N1", course="NEET1")
 
     amount = transfer.change_course(data, enrolment, "NEET1", date(2026, 5, 20))
 

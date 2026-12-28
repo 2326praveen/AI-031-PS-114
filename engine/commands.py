@@ -66,6 +66,7 @@ def run(data) -> str:
     statements: list = []
     orders: list = []
     errors: list[str] = []
+    notices: list[str] = []
     by_id = {e.id: e for e in queue}
     events = sorted(data.events, key=lambda ev: (ev.on, ev.line))
 
@@ -99,7 +100,8 @@ def run(data) -> str:
                         for b in data.batches.values()], default=None)
     current = min(dates, default=last)
     while current and current <= last:
-        attempt(allocator.check_viability, data, queue, current)
+        ok, lines = attempt(allocator.check_viability, data, queue, current)
+        notices += lines if ok else []
         enrol(current)
         for ev in (ev for ev in events if ev.on == current):
             e = by_id[ev.enrolment_id]
@@ -111,6 +113,7 @@ def run(data) -> str:
                 attempt(_apply_event, data, e, ev, orders)
             except (ValueError, InvalidOperation) as exc:
                 errors.append(f"events.csv:{ev.line}: {exc}")
+        attempt(allocator.allocate, data, [])  # waitlist takes freed seats
         attempt(latefee.apply_overdue, data, queue, current)  # after payments
         current += timedelta(days=1)
 
@@ -121,6 +124,8 @@ def run(data) -> str:
         if ok:
             out.append(text)
 
+    if notices:
+        out += ["== BATCH VIABILITY =="] + notices
     if errors:
         out += ["== EVENT ERRORS =="] + errors
     if pending:

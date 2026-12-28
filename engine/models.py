@@ -93,6 +93,7 @@ class Enrolment:
     waiver_pct: int = 0
     batch_id: str | None = None
     status: Status = Status.APPLIED
+    free_transfer_used: bool = False  # BR-09
 
     def move_to(self, new: Status) -> None:
         if new not in _ALLOWED[self.status]:
