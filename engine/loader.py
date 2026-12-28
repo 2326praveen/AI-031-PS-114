@@ -32,6 +32,7 @@ class Data:
     attempts: list = field(default_factory=list)
     enrolments: list = field(default_factory=list)
     events: list = field(default_factory=list)
+    closed_batches: set = field(default_factory=set)  # merged away (BR-04)
 
 
 def _rows(folder: Path, name: str, columns: tuple, errors: list):

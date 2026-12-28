@@ -29,11 +29,9 @@ def refund_rate(days_from_start: int | None) -> int:
 
 
 def _is_merge_exit_eligible(ledger, enrolment, was_merge_notified: bool, on: date) -> bool:
-    if not was_merge_notified:
-        return False
     notice_date = ledger.merge_notice_dates.get(enrolment.id)
     if notice_date is None:
-        return True
+        return was_merge_notified
     return (on - notice_date).days <= MERGE_EXIT_DAYS
 
 

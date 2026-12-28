@@ -23,3 +23,13 @@
 21. A merge exit returns every fee and GST paid except late fees, because BR-04 says "in full" (replaces the tuition-and-material part of note 15; confirm with mentor).
 22. Enrolments are processed day by day, so a clawback or second suspension affects the waiver, seat and plan of later enrolments.
 23. A 4-instalment enrolment after two suspensions is rejected with an error.
+24. Batch allocation is deterministic by earliest start date, then batch ID; STAR students use STAR batches only when capacity is available.
+25. Below-50% waiver students do not occupy STAR batches; a full STAR match falls back to an earliest-starting normal batch.
+26. Viability counts CONFIRMED, SUSPENDED and MERGE_NOTIFIED seats; fewer than 20 at exactly 7 days before start triggers merge.
+27. Merge targets have the same course, centre and medium, prefer the closest start date, use earlier date on ties, and then batch ID.
+28. Enrolments with no merge target are kept in MERGE_NOTIFIED and offered a full-refund exit.
+29. A course change moves the student to a batch of the new course (same centre, medium, timing); with no seat it is rejected and nothing is billed.
+30. A merged-away batch takes no new students or transfers.
+31. Merge and transfer never put a student below 50% waiver into a STAR batch.
+32. A suspended student stays suspended through a merge or transfer.
+33. Seven days after a merge notice the student is CONFIRMED again.

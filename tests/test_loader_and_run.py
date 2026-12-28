@@ -15,7 +15,8 @@ def test_sample_data_runs_and_lists_pending_modules():
     assert "T1 S1 PHY=8 MAT=8 total=16 percentile=100.00 cutoff=PASS waiver=90%" in text
     assert "E1 S1 2026-05-16 waiver=90%" in text
     assert "E2 S2 2026-05-17 waiver=0%" in text
-    assert "== PENDING MODULES ==" in text
+    assert "== ALLOCATION LISTS ==" in text
+    assert "== PENDING MODULES ==" not in text
     assert text == run(load(SAMPLE))  # deterministic
 
 
