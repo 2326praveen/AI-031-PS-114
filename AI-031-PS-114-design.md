@@ -1,4 +1,4 @@
-# AI-031 · PS-114: Week 1 Design Document
+# AI-031 · PS-114: Design Document
 
 **Coaching Institute Batch Allocation, Scholarship Test and Refund Policy Engine**
 
@@ -44,10 +44,10 @@ direction TB
 class Centre { id; name }
 class Course { code; name; tuition }
 class Batch { id; medium; timing; start_date; capacity; is_star }
-class Student { id; name; sibling_of; referrer_id; suspension_count }
-class TestAttempt { test_id; answers; result_date; attempt_no }
-class ScoreResult { section_scores; total; percentile; waiver_pct }
-class Enrolment { id; status; enrol_date; waiver_pct; plan }
+class Student { id; name; sibling_of; referrer_id; suspension_count; waiver_forfeited_until }
+class TestAttempt { test_id; student_id; answers; result_date }
+class ScoreResult { section_scores; total; percentile; passed_cutoffs; waiver_pct }
+class Enrolment { id; status; enrol_date; waiver_pct; plan; free_transfer_used }
 class FeeStatement { tuition_net; material; exam_fee; gst; total }
 class Instalment { seq; due_date; amount; paid; late_fee }
 class RefundOrder { request_date; rate; base; gst; amount }
@@ -64,30 +64,32 @@ Enrolment "1" --> "0..1" RefundOrder
 
 ### Services (business logic, kept apart from the data classes)
 
-| Service | Responsibility | Rules |
+| Module (`engine/`) | Responsibility | Rules |
 |---|---|---|
-| Loader / Validator | Read CSV and command files; reject bad rows with line numbers | input checks |
-| Scorer | Marks, section cut-offs, cohort percentile | BR-01 |
-| WaiverPolicy | Waiver band, cap, enrolment window, re-test | BR-01, BR-02 |
-| Allocator | Batch filter, STAR rule, capacity, waitlist, merge | BR-03, BR-04 |
-| TransferService | Transfer, upgrade, downgrade | BR-09, BR-10 |
-| FeeCalculator | Fees, discounts, GST, instalment schedule, referral credit | BR-05, BR-11 |
-| LateFeePolicy | Late fee and suspension | BR-06 |
-| RefundPolicy | Refund ladder, waiver-adjusted base, clawback | BR-07, BR-08 |
-| CommandProcessor | Apply events in order, following the precedence rule | BR-12 |
-| ReportPrinter | Allocation lists, fee statements, refund orders | output |
+| loader | Read CSV input; report every bad row with file and line | input checks |
+| scoring | Marks, section cut-offs, cohort percentile, waiver band | BR-01 |
+| waiver | Enrolment window, re-test, forfeiture | BR-02, BR-08 |
+| allocator | Batch filter, STAR rule, capacity, waitlist, viability and merge | BR-03, BR-04 |
+| transfer | Transfer, upgrade, downgrade | BR-09, BR-10 |
+| fees | Fees, discounts, GST, instalments, added charges, referral credit | BR-05, BR-11 |
+| latefee | Payments, late fee, suspension | BR-06 |
+| refunds | Refund ladder, merge exit, clawback | BR-07, BR-08 |
+| commands | Process enrolments and events day by day in precedence order | BR-12 |
+| report_allocation, report_fees | Allocation lists, fee statements, refund orders | output |
+
+Each day runs in this order: viability check, that day's enrolments (waiver, plan check, seat, fees), that day's events, waitlist promotion, late fees and suspension.
 
 ## 4. State diagram: Enrolment
 
 ```mermaid
 stateDiagram-v2
 [*] --> APPLIED: ENROL
-APPLIED --> REJECTED: invalid data
+APPLIED --> REJECTED: 4-instalment plan lost
 APPLIED --> CONFIRMED: seat available
 APPLIED --> WAITLISTED: all matching batches full
 WAITLISTED --> CONFIRMED: seat frees
 CONFIRMED --> MERGE_NOTIFIED: batch not viable
-MERGE_NOTIFIED --> CONFIRMED: 7 days pass
+MERGE_NOTIFIED --> CONFIRMED: 7 days pass or transfer
 CONFIRMED --> SUSPENDED: 30 days overdue
 SUSPENDED --> CONFIRMED: dues paid
 CONFIRMED --> DROPPED: DROPOUT
@@ -97,7 +99,7 @@ MERGE_NOTIFIED --> DROPPED: full-refund exit
 DROPPED --> REFUNDED: refund order issued
 ```
 
-Transfer, upgrade and payment leave the enrolment in CONFIRMED. DROPPED stays final when the refund is nil. Any event not shown for a state is rejected with an error message.
+Invalid input rows are rejected by the loader before any enrolment exists. Transfer, course change and payment leave a CONFIRMED enrolment CONFIRMED. A SUSPENDED enrolment stays SUSPENDED through a transfer, course change or merge until its dues are paid. DROPPED stays final when the refund is nil. An event that is not allowed for the current state is reported as an error.
 
 ## 5. Business-rule register
 
@@ -146,19 +148,24 @@ The brief does not settle these points. We will follow the assumption below unle
 | No. | Question | Assumption |
 |---|---|---|
 | A1 | Percentile formula | "Less than or equal" definition in the glossary; compared with integer arithmetic, no rounding. Whole cohort counts, including cut-off failures. |
-| A2 | How is a payment split between tuition and other fees? | Material, exam series and processing fee are billed in instalment 1; tuition is split equally across instalments. |
-| A3 | Refundability of exam series, processing, transfer and late fees | Non-refundable. |
+| A2 | How is a payment split between tuition and other fees? | Material, exam series and processing fee are billed in instalment 1; tuition is split equally. A payment covers late fee, exam series, processing, material, tuition, then added charges. |
+| A3 | Refundability of exam series, processing, transfer and late fees | Non-refundable, except that a merge exit returns every fee and GST paid apart from late fees (BR-04, "in full"). |
 | A4 | GST on processing and transfer fees; on late fee | 18% on processing and transfer fees; none on late fee. |
 | A5 | Late-fee day count | Day 11 overdue is the first Rs 100; cap of Rs 3,000 is per instalment. |
 | A6 | May students below 50% waiver take STAR seats? | No. |
 | A7 | Processing order when students compete for a seat | Enrolment date, then student ID. Batch ties broken by batch ID. |
-| A8 | "Nearest batch" for a merge | Same course, centre and medium; closest start date; earlier date on a tie; must have seats. If none exists, offer a full refund. |
+| A8 | "Nearest batch" for a merge | Same course, centre and medium; closest start date; earlier date on a tie; must have seats. STAR batches only for waiver 50% or more. A merged-away batch takes no new students. If none exists, offer a full refund. |
 | A9 | Refund clock after a merge | Stays on the original batch start date. |
 | A10 | Second transfer within the same centre | Charged Rs 2,500. |
 | A11 | Dropout while waitlisted or before start | 90% of tuition paid; clawback applies only for days 0–15 after start. |
 | A12 | 15-day window after a re-test | Counted from the result date of the attempt whose waiver applies. |
 | A13 | Referred student on the 1-instalment plan | No referral credit, as there is no 2nd instalment. Credit reduces the referrer's next due instalment. |
 | A14 | Money rounding | Decimal type, half-up to the paisa; last instalment absorbs the remainder. |
+| A15 | Which seat after a course change? | A batch of the new course with the same centre, medium and timing. With no seat the change is rejected and nothing is billed. |
+| A16 | When is a new charge due (upgrade, transfer, downgrade penalty)? | On the next instalment not yet due, or a new one due that day. |
+| A17 | Downgrade after more than the new fee was paid | The excess is printed as credit due to the student. |
+| A18 | Who counts as confirmed at the viability check? | Every seated student, including suspended and merge-notified. |
+| A19 | 4-instalment enrolment after two suspensions | Rejected with an error. |
 
 ## 9. Worked examples
 

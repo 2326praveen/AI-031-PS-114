@@ -1,6 +1,6 @@
 # AI-031 · PS-114: Batch Allocation, Scholarship Test and Refund Policy Engine
 
-Python 3.10+, standard library only. Design: [AI-031-PS-114-design.md](AI-031-PS-114-design.md).
+Python 3.10+, standard library only. Design: [PDF](AI-031-PS-114-design.pdf), [source](AI-031-PS-114-design.md). Choices: [decision log](docs/decision-log.md).
 
 ## Run
 
@@ -15,7 +15,7 @@ Python 3.10+, standard library only. Design: [AI-031-PS-114-design.md](AI-031-PS
 
 | Module | Owner | Rules | State |
 |---|---|---|---|
-| Intake and scholarship | Darain | BR-01, 02, 12 | happy path and tests |
+| Intake and scholarship | Darain | BR-01, 02, 12 | implemented and tested |
 | Batches | Devananda | BR-03, 04, 09, 10 | implemented and tested |
 | Money | Praveen | BR-05, 06, 07, 08, 11 | implemented and tested |
 

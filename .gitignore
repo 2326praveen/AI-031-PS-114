@@ -3,3 +3,4 @@ __pycache__/
 .pytest_cache/
 .venv/
 *.pdf
+!AI-031-PS-114-design.pdf
